@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JARVIS Dashboard UI</title>
+
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+
+<style>
+:root{
+  --bg:#4b4a7a;
+  --main:#e9eef5;
+  --card:#ffffff;
+  --text:#000;
+  --sidebar:#2c2b5a;
+  --accent:#ff9800;
+}
+
+body.dark{
+  --bg:#0f1220;
+  --main:#1b1f36;
+  --card:#242a45;
+  --text:#fff;
+  --sidebar:#0c0f1f;
+  --accent:#00e5ff;
+}
+
+*{box-sizing:border-box}
+
+body{
+  margin:0;
+  font-family:Segoe UI,Arial;
+  background:var(--bg);
+  color:var(--text);
+  transition:0.3s;
+}
+
+.wrapper{display:flex;height:100vh}
+
+.sidebar{
+  width:180px;
+  background:var(--sidebar);
+  color:#fff;
+  padding:20px;
+}
+
+.sidebar h2{margin-bottom:20px}
+.sidebar div{margin:15px 0;cursor:pointer}
+
+.main{
+  flex:1;
+  background:var(--main);
+  border-radius:20px;
+  margin:20px;
+  padding:20px;
+  overflow:auto;
+  transition:0.3s;
+}
+
+.topbar{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  margin-bottom:20px;
+}
+
+.cards{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(250px,1fr));
+  gap:15px;
+}
+
+.card{
+  background:var(--card);
+  border-radius:15px;
+  padding:15px;
+  box-shadow:0 5px 15px rgba(0,0,0,0.1);
+  transition:0.3s;
+}
+
+input,select,button{
+  margin:5px 0;
+  padding:8px;
+  border-radius:8px;
+  border:none;
+  width:100%;
+}
+
+button{
+  background:var(--accent);
+  color:#000;
+  cursor:pointer;
+}
+
+.status-online{color:#4caf50}
+.status-offline{color:#f44336}
+</style>
+
+</head>
+
+<body>
+
+<div class="wrapper">
+
+<!-- SIDEBAR -->
+<div class="sidebar">
+<h2>⚡ JARVIS</h2>
+<div>🏠 Dashboard</div>
+<div>📊 Статистика</div>
+<div>📻 Радио</div>
+<div>⚙ Настройки</div>
+</div>
+
+<!-- MAIN -->
+<div class="main">
+
+<!-- TOPBAR -->
+<div class="topbar">
+  <div>Статус: <span id="status" class="status-offline">OFFLINE</span></div>
+
+  <div style="display:flex;gap:10px;align-items:center;">
+    <input placeholder="Поиск...">
+    <button onclick="toggleTheme()" style="width:auto">🌙/☀️</button>
+  </div>
+</div>
+
+<!-- CARDS -->
+<div class="cards">
+
+<!-- MQTT -->
+<div class="card">
+<h3>MQTT</h3>
+<input id="host" value="wss://broker.hivemq.com:8884/mqtt">
+<input id="topic" value="esp32/sensor">
+<button onclick="connectMQTT()">Подключиться</button>
+</div>
+
+<!-- WEATHER -->
+<div class="card">
+<h3>🌤 Погода</h3>
+<div id="weather"></div>
+</div>
+
+<!-- RADIO -->
+<div class="card">
+<h3>📻 Радио</h3>
+<select id="stations" onchange="changeStation()"></select>
+<audio id="radio" controls></audio>
+</div>
+
+<!-- SETTINGS -->
+<div class="card">
+<h3>⚙️ Настройки</h3>
+
+<b>WiFi</b>
+<input id="ssid" placeholder="SSID">
+<input id="password" placeholder="Пароль">
+<button onclick="sendWiFi()">Отправить</button>
+
+<b>Радио</b>
+<input id="newStationName" placeholder="Название">
+<input id="newStationURL" placeholder="URL">
+<button onclick="addStation()">Добавить</button>
+
+<b>Погода</b>
+<input id="lat" value="48.03">
+<input id="lon" value="27.81">
+<button onclick="updateWeather()">Обновить</button>
+
+</div>
+
+</div>
+</div>
+</div>
+
+<script>
+
+/* ================= THEME ================= */
+function setTheme(mode){
+  if(mode === 'dark'){
+    document.body.classList.add('dark');
+  } else {
+    document.body.classList.remove('dark');
+  }
+  localStorage.setItem('theme', mode);
+}
+
+function toggleTheme(){
+  let isDark = document.body.classList.contains('dark');
+  setTheme(isDark ? 'light' : 'dark');
+}
+
+(function(){
+  let saved = localStorage.getItem('theme');
+  if(saved) setTheme(saved);
+})();
+
+/* ================= WS ================= */
+let ws;
+
+function connectWS(){
+  try{
+    ws = new WebSocket("ws://" + location.hostname + ":81");
+
+    ws.onmessage = (event)=>{
+      console.log("WS:", event.data);
+    };
+
+    ws.onclose = ()=>{
+      setTimeout(connectWS,2000);
+    };
+
+  }catch(e){console.log(e);}
+}
+
+/* ================= MQTT ================= */
+let client;
+
+function connectMQTT(){
+  const host=document.getElementById('host').value;
+  const topic=document.getElementById('topic').value;
+
+  client=mqtt.connect(host);
+
+  client.on('connect',()=>{
+    document.getElementById('status').innerText='ONLINE';
+    document.getElementById('status').className='status-online';
+    client.subscribe(topic);
+  });
+
+  client.on('message',(t,m)=>{
+    console.log("MQTT:", m.toString());
+  });
+}
+
+/* ================= RADIO ================= */
+let stations=[
+{name:'Hit FM',url:'https://stream.dixi.md:9443/HitFM'},
+{name:'Muz FM',url:'http://live.muzfm.md:8000/muzfm'},
+{name:'Dance FM',url:'https://stream.mmgmoldova.md:8443/dancefm'},
+{name:'Kiss FM',url:'https://live.kissfm.md:443/kissfm.chisinau'},
+{name:'Radio Relax',url:'https://stream.dixi.md/RadioRelax'},
+{name:'MegapolisFM',url:'https://megapolisfm.md:8443/886'}
+];
+
+function renderStations(){
+  const select=document.getElementById('stations');
+  select.innerHTML='';
+  stations.forEach(s=>{
+    let o=document.createElement('option');
+    o.value=s.url;
+    o.textContent=s.name;
+    select.appendChild(o);
+  });
+}
+
+function addStation(){
+  let n=document.getElementById('newStationName').value;
+  let u=document.getElementById('newStationURL').value;
+  if(n&&u){
+    stations.push({name:n,url:u});
+    renderStations();
+  }
+}
+
+function changeStation(){
+  let r=document.getElementById('radio');
+  r.src=document.getElementById('stations').value;
+  r.play();
+}
+
+/* ================= WIFI ================= */
+function sendWiFi(){
+  let ssid=document.getElementById('ssid').value;
+  let pass=document.getElementById('password').value;
+
+  if(client){
+    client.publish('esp32/wifi',JSON.stringify({ssid,password:pass}));
+  }
+}
+
+/* ================= WEATHER ================= */
+function updateWeather(){
+  let lat=document.getElementById('lat').value;
+  let lon=document.getElementById('lon').value;
+
+  fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&daily=weathercode,temperature_2m_max,temperature_2m_min&current_weather=true&timezone=auto`)
+  .then(r=>r.json())
+  .then(d=>{
+    let icons={0:'☀️',1:'🌤',2:'⛅',3:'☁️',61:'🌧',71:'❄️'};
+
+    let html=`${d.current_weather.temperature}°C<br>`;
+
+    for(let i=0;i<3;i++){
+      html+=`${icons[d.daily.weathercode[i]]||'🌡'} ${d.daily.temperature_2m_min[i]} / ${d.daily.temperature_2m_max[i]}°C<br>`;
+    }
+
+    document.getElementById('weather').innerHTML=html;
+  });
+}
+
+/* ================= INIT ================= */
+renderStations();
+changeStation();
+updateWeather();
+connectWS();
+
+</script>
+
+</body>
+</html>
